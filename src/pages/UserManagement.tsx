@@ -42,7 +42,7 @@ import {
 } from '@/components/ui/dialog'
 import { Badge } from '@/components/ui/badge'
 import { toast } from 'sonner'
-import { Search, Users, Shield, ShieldCheck, User, Loader2, Eye, Calendar, ClipboardList, MapPin, Banknote, Clock, CheckCircle2, TrendingUp } from 'lucide-react'
+import { Search, Users, Shield, ShieldCheck, User, Loader2, Eye, Calendar, ClipboardList, MapPin, Banknote, Clock, CheckCircle2, TrendingUp, UserPlus, Check, X } from 'lucide-react'
 
 interface UserWithRole {
   id: string
@@ -70,6 +70,18 @@ interface UserJob {
   price: number
   status: string
   created_at: string
+}
+
+interface RoleUpgradeRequest {
+  id: string
+  user_id: string
+  from_role: string      // 현재 역할 (DB 컬럼명: from_role)
+  to_role: string        // 요청 역할 (DB 컬럼명: to_role)
+  reason: string | null
+  status: 'pending' | 'approved' | 'rejected'
+  created_at: string
+  user_email?: string
+  user_name?: string
 }
 
 const getRoleBadge = (role: UserRole) => {
@@ -108,7 +120,7 @@ const formatPrice = (price: number): string => {
 }
 
 export function UserManagement() {
-  const { role: currentUserRole } = useAuth()
+  const { role: currentUserRole, user: currentUser } = useAuth()
   const queryClient = useQueryClient()
   const [searchTerm, setSearchTerm] = useState('')
   const [roleFilter, setRoleFilter] = useState<string>('all')
@@ -120,6 +132,9 @@ export function UserManagement() {
   const [detailUser, setDetailUser] = useState<UserWithRole | null>(null)
   const [isDetailOpen, setIsDetailOpen] = useState(false)
   const [detailTab, setDetailTab] = useState<'daily' | 'weekly' | 'monthly'>('daily')
+
+  // 메인 탭 (사용자 목록 / 등업 요청)
+  const [mainTab, setMainTab] = useState<'users' | 'requests'>('users')
 
   // admin만 사용자 관리 가능
   const isAdmin = currentUserRole === 'admin'
@@ -170,6 +185,109 @@ export function UserManagement() {
       return usersWithRoles
     },
     enabled: isAdmin,
+  })
+
+  // 등업 요청 목록 조회 (admin 전용)
+  const { data: upgradeRequests, isLoading: requestsLoading } = useQuery({
+    queryKey: ['upgrade-requests'],
+    queryFn: async () => {
+      // 요청 목록 조회
+      const { data: requests, error: requestsError } = await supabase
+        .from('role_upgrade_requests')
+        .select('*')
+        .eq('status', 'pending')
+        .order('created_at', { ascending: false })
+
+      if (requestsError) throw requestsError
+
+      if (!requests || requests.length === 0) return []
+
+      // 요청자 정보 조회
+      const userIds = requests.map(r => r.user_id)
+      const { data: profiles, error: profilesError } = await supabase
+        .from('profiles')
+        .select('id, email, name, display_name')
+        .in('id', userIds)
+
+      if (profilesError) throw profilesError
+
+      const profilesMap = new Map(profiles?.map(p => [p.id, p]) || [])
+
+      return requests.map(r => ({
+        ...r,
+        user_email: profilesMap.get(r.user_id)?.email || '-',
+        user_name: profilesMap.get(r.user_id)?.name || profilesMap.get(r.user_id)?.display_name || '-',
+      })) as RoleUpgradeRequest[]
+    },
+    enabled: isAdmin,
+  })
+
+  // 등업 요청 승인 mutation
+  const approveRequestMutation = useMutation({
+    mutationFn: async (request: RoleUpgradeRequest) => {
+      // 1. user_roles 테이블 업데이트
+      const { data: existingRole } = await supabase
+        .from('user_roles')
+        .select('id')
+        .eq('user_id', request.user_id)
+        .single()
+
+      if (existingRole) {
+        const { error: roleError } = await supabase
+          .from('user_roles')
+          .update({ role: request.to_role })
+          .eq('user_id', request.user_id)
+        if (roleError) throw roleError
+      } else {
+        const { error: roleError } = await supabase
+          .from('user_roles')
+          .insert({ user_id: request.user_id, role: request.to_role })
+        if (roleError) throw roleError
+      }
+
+      // 2. 요청 상태 업데이트
+      const { error: requestError } = await supabase
+        .from('role_upgrade_requests')
+        .update({
+          status: 'approved',
+          reviewed_by: currentUser?.id,
+          reviewed_at: new Date().toISOString(),
+        })
+        .eq('id', request.id)
+
+      if (requestError) throw requestError
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['upgrade-requests'] })
+      queryClient.invalidateQueries({ queryKey: ['users'] })
+      toast.success('등업 요청이 승인되었습니다.')
+    },
+    onError: (error) => {
+      toast.error('승인 실패: ' + (error as Error).message)
+    },
+  })
+
+  // 등업 요청 거절 mutation
+  const rejectRequestMutation = useMutation({
+    mutationFn: async (requestId: string) => {
+      const { error } = await supabase
+        .from('role_upgrade_requests')
+        .update({
+          status: 'rejected',
+          reviewed_by: currentUser?.id,
+          reviewed_at: new Date().toISOString(),
+        })
+        .eq('id', requestId)
+
+      if (error) throw error
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['upgrade-requests'] })
+      toast.success('등업 요청이 거절되었습니다.')
+    },
+    onError: (error) => {
+      toast.error('거절 실패: ' + (error as Error).message)
+    },
   })
 
   // 사용자 오더 조회 (상세 모달용)
@@ -325,8 +443,28 @@ export function UserManagement() {
         <p className="text-muted-foreground">사용자 역할을 관리하고 권한을 설정합니다.</p>
       </div>
 
-      {/* 통계 카드 */}
-      <div className="grid gap-4 md:grid-cols-4">
+      {/* 메인 탭 */}
+      <Tabs value={mainTab} onValueChange={(v) => setMainTab(v as 'users' | 'requests')}>
+        <TabsList>
+          <TabsTrigger value="users" className="gap-2">
+            <Users className="h-4 w-4" />
+            사용자 목록
+          </TabsTrigger>
+          <TabsTrigger value="requests" className="gap-2">
+            <UserPlus className="h-4 w-4" />
+            등업 요청
+            {upgradeRequests && upgradeRequests.length > 0 && (
+              <Badge variant="destructive" className="ml-1 h-5 w-5 p-0 flex items-center justify-center text-xs">
+                {upgradeRequests.length}
+              </Badge>
+            )}
+          </TabsTrigger>
+        </TabsList>
+
+        {/* 사용자 목록 탭 */}
+        <TabsContent value="users" className="space-y-6 mt-6">
+          {/* 통계 카드 */}
+          <div className="grid gap-4 md:grid-cols-4">
         <Card>
           <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
             <CardTitle className="text-sm font-medium">전체 사용자</CardTitle>
@@ -470,6 +608,90 @@ export function UserManagement() {
           )}
         </CardContent>
       </Card>
+        </TabsContent>
+
+        {/* 등업 요청 탭 */}
+        <TabsContent value="requests" className="mt-6">
+          <Card>
+            <CardHeader>
+              <CardTitle className="flex items-center gap-2">
+                <UserPlus className="h-5 w-5" />
+                대기 중인 등업 요청
+              </CardTitle>
+            </CardHeader>
+            <CardContent>
+              {requestsLoading ? (
+                <div className="flex items-center justify-center py-8">
+                  <Loader2 className="h-8 w-8 animate-spin text-muted-foreground" />
+                </div>
+              ) : upgradeRequests && upgradeRequests.length > 0 ? (
+                <Table>
+                  <TableHeader>
+                    <TableRow>
+                      <TableHead>이름</TableHead>
+                      <TableHead>이메일</TableHead>
+                      <TableHead>현재 역할</TableHead>
+                      <TableHead>요청 역할</TableHead>
+                      <TableHead>요청 사유</TableHead>
+                      <TableHead>요청일</TableHead>
+                      <TableHead className="text-center">액션</TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {upgradeRequests.map((request) => (
+                      <TableRow key={request.id}>
+                        <TableCell className="font-medium">{request.user_name}</TableCell>
+                        <TableCell className="text-sm">{request.user_email}</TableCell>
+                        <TableCell>
+                          <Badge variant="outline">{request.from_role}</Badge>
+                        </TableCell>
+                        <TableCell>
+                          <Badge className="bg-blue-500">{request.to_role}</Badge>
+                        </TableCell>
+                        <TableCell className="max-w-[200px] truncate">
+                          {request.reason || '-'}
+                        </TableCell>
+                        <TableCell>
+                          {new Date(request.created_at).toLocaleDateString('ko-KR')}
+                        </TableCell>
+                        <TableCell>
+                          <div className="flex items-center justify-center gap-2">
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              className="text-green-600 hover:text-green-700 hover:bg-green-50"
+                              onClick={() => approveRequestMutation.mutate(request)}
+                              disabled={approveRequestMutation.isPending || rejectRequestMutation.isPending}
+                            >
+                              <Check className="h-4 w-4 mr-1" />
+                              승인
+                            </Button>
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              className="text-red-600 hover:text-red-700 hover:bg-red-50"
+                              onClick={() => rejectRequestMutation.mutate(request.id)}
+                              disabled={approveRequestMutation.isPending || rejectRequestMutation.isPending}
+                            >
+                              <X className="h-4 w-4 mr-1" />
+                              거절
+                            </Button>
+                          </div>
+                        </TableCell>
+                      </TableRow>
+                    ))}
+                  </TableBody>
+                </Table>
+              ) : (
+                <div className="flex flex-col items-center justify-center py-12 text-muted-foreground">
+                  <UserPlus className="h-12 w-12 mb-2" />
+                  <p>대기 중인 등업 요청이 없습니다</p>
+                </div>
+              )}
+            </CardContent>
+          </Card>
+        </TabsContent>
+      </Tabs>
 
       {/* 역할 변경 확인 다이얼로그 */}
       <AlertDialog open={isDialogOpen} onOpenChange={setIsDialogOpen}>

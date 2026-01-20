@@ -3,6 +3,7 @@ import { Toaster } from '@/components/ui/sonner'
 import { Layout } from '@/components/layout/Layout'
 import { ProtectedRoute } from '@/components/ProtectedRoute'
 import { Login } from '@/pages/Login'
+import { AuthCallback } from '@/pages/AuthCallback'
 import { Dashboard } from '@/pages/Dashboard'
 import { BulkUpload } from '@/pages/BulkUpload'
 import { Orders } from '@/pages/Orders'
@@ -16,6 +17,7 @@ function App() {
     <>
       <Routes>
         <Route path="/login" element={<Login />} />
+        <Route path="/auth/callback" element={<AuthCallback />} />
         <Route
           element={
             <ProtectedRoute>
