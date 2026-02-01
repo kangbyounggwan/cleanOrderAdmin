@@ -196,6 +196,70 @@ export type Database = {
           },
         ]
       }
+      job_completion_messages: {
+        Row: {
+          id: string
+          job_id: string
+          message: string | null
+          created_at: string
+        }
+        Insert: {
+          id?: string
+          job_id: string
+          message?: string | null
+          created_at?: string
+        }
+        Update: {
+          id?: string
+          job_id?: string
+          message?: string | null
+          created_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "job_completion_messages_job_id_fkey"
+            columns: ["job_id"]
+            isOneToOne: false
+            referencedRelation: "jobs"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      cleaner_ratings: {
+        Row: {
+          id: string
+          job_id: string
+          cleaner_id: string
+          rating: number
+          comment: string | null
+          created_at: string
+        }
+        Insert: {
+          id?: string
+          job_id: string
+          cleaner_id: string
+          rating: number
+          comment?: string | null
+          created_at?: string
+        }
+        Update: {
+          id?: string
+          job_id?: string
+          cleaner_id?: string
+          rating?: number
+          comment?: string | null
+          created_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "cleaner_ratings_job_id_fkey"
+            columns: ["job_id"]
+            isOneToOne: false
+            referencedRelation: "jobs"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       profiles: {
         Row: {
           avatar_url: string | null

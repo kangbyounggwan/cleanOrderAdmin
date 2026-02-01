@@ -192,6 +192,30 @@ export function Orders({ filterStatus, title = '전체 오더' }: OrdersProps) {
 
       if (appError) throw appError
 
+      // job_images 삭제
+      const { error: imgError } = await supabase
+        .from('job_images')
+        .delete()
+        .eq('job_id', jobId)
+
+      if (imgError) throw imgError
+
+      // cleaner_ratings 삭제
+      const { error: ratingError } = await supabase
+        .from('cleaner_ratings')
+        .delete()
+        .eq('job_id', jobId)
+
+      if (ratingError) throw ratingError
+
+      // job_completion_messages 삭제
+      const { error: msgError } = await supabase
+        .from('job_completion_messages')
+        .delete()
+        .eq('job_id', jobId)
+
+      if (msgError) throw msgError
+
       // jobs 삭제
       const { error } = await supabase
         .from('jobs')
